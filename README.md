@@ -30,7 +30,7 @@ This repository documents **Direct** only. See [the Unifi Pay website](https://p
 
 - API integration without an SDK
 - HMAC authentication for server-to-server requests
-- Payment link creation, listing, and forced expiry
+- Payment link creation, listing, forced expiry, and per-link transaction history
 - Payment status API
 - Payment history API (full-status and settlement-only, with cursor export)
 - Refund API (DIRECT), with eligibility check and dedicated status lookup
@@ -125,13 +125,15 @@ The response includes:
 
 Send the returned `linkUrl` to the customer to start the payment. `requestId` is an idempotency key - resubmitting the same value is rejected as a duplicate issuance.
 
+A payment-link transaction has no `transactionId` until the customer actually pays, so the Payment Status API can't be polled beforehand - `callbackUrl` is effectively mandatory for this flow. It must also belong to a domain already registered in the Console (see Webhook, below): at link-creation time Unifi Pay sends an empty POST to `callbackUrl` to check reachability (redirects aren't followed), and if that gets no response or a 404, the link is not issued and the request fails with `406 PAYMENT_INVALID_REQUEST`.
+
 ## List Payment Links
 
 ```http
 GET /api/seller/v2/payment/link?status={ACTIVE|EXPIRED}&page={page}&size={size}
 ```
 
-Defaults to `status=ACTIVE`. `size` defaults to 20 (other list endpoints below default to 50).
+Defaults to `status=ACTIVE`. `size` defaults to 20 (other list endpoints below default to 50). A `status=EXPIRED` query only returns links that expired within the last 30 days; older expired links are excluded.
 
 ## Disable a Payment Link
 
@@ -140,6 +142,14 @@ POST /api/seller/v2/payment/link/{linkId}/disable
 ```
 
 Force-expires the link immediately, making it unusable for new payments. This cannot be undone.
+
+## Look Up a Payment Link's Transactions
+
+```http
+GET /api/seller/v2/payment/link/{linkId}/transaction?to={to}&from={from}
+```
+
+Returns every transaction created from the given link, in any status (including `FAILED` and `CANCELED`), even if the link has since expired or didn't have a `callbackUrl` registered. `to` is required; `from` defaults to the link's issuance time if omitted, and the queryable range is capped at 90 days. Also supports `status`, `paymentType`, and cursor-based pagination (`cursor`/`size`, no `page`). This is a polling endpoint, not a Webhook replacement - use it to recover a transaction's result if a Webhook was missed.
 
 ## Check Payment Status
 
@@ -158,9 +168,9 @@ Payment status can include:
 
 ## Webhook
 
-Up to 5 callback domains can be registered in advance; registration is optional, but any registered domain must use `https://`. Domain matching is allowlist-based - only the domain is checked, not the path or query string.
+Up to 5 callback domains can be registered in advance; registration is optional, but any registered domain must use `https://`. Domain matching is allowlist-based - only the domain is checked, not the path or query string. Specifying a `callbackUrl` whose domain isn't registered is rejected at link-creation time.
 
-If a `callbackUrl` is provided when creating a payment link, Unifi Pay sends the payment result asynchronously, twice, for the same `transactionId`: the 1st Webhook when status becomes `PAID`, and the 2nd Webhook when status becomes `CONFIRMED`. Handle both idempotently, since delivery can also be retried. You can switch the UI to a payment-complete screen as soon as the 1st (`PAID`) Webhook arrives.
+If a `callbackUrl` is provided when creating a payment link, Unifi Pay sends the payment result asynchronously for the same `transactionId`. On success, that's two calls - the 1st Webhook when status becomes `PAID`, and the 2nd when it becomes `CONFIRMED`. If the payment doesn't succeed, a single Webhook arrives instead, with status `FAILED` or `CANCELED`. Don't assume a fixed delivery count - branch on whatever `status` you receive, and handle every delivery idempotently, since delivery can also be retried. You can switch the UI to a payment-complete screen as soon as the 1st (`PAID`) Webhook arrives.
 
 1st Webhook (`PAID`):
 
@@ -212,7 +222,7 @@ Two endpoints cover payment and refund records, scoped differently:
 GET /api/seller/v2/payment/transaction
 ```
 
-Returns records in any status (`CREATED`, `PENDING`, `PAID`, `CONFIRMED`, `FAILED`, `CANCELED`), filterable by date (max 90-day range per request), payment type, or transaction ID.
+Returns records in any status (`CREATED`, `PENDING`, `PAID`, `CONFIRMED`, `FAILED`, `CANCELED`), filterable by date (max 90-day range per request) or payment type.
 
 ```http
 GET /api/seller/v2/payment/settlement/transaction
@@ -309,6 +319,7 @@ More detail is available on the [Unifi Pay Help Center](https://pay.unifi.me/hel
 - **Is there a payment amount limit?** Yes. The supported amount ranges are 0.01-999,999 USD / 1-999,999,999 JPY / 1-999,999,999 KRW (whole numbers only) for order currencies, and 0.01-9,999,999 USDT / 1-999,999,999 JPYC for payment currencies. Very low-priced items may not be payable in a currency whose minimum exceeds the item price.
 - **Is a test environment available?** Yes - the Preview environment is available on Kairos Testnet for integration testing before going live on Kaia Mainnet.
 - **What happens when an API key is reissued?** The previous key immediately loses access for new payment links and history queries, but payment links already created with it continue to work normally.
+- **What if I miss a Webhook?** Beyond Unifi Pay's own retry schedule, you can look up a specific link's transactions directly with the per-link transaction history API, without waiting for a retry.
 
 ## Documentation
 
