@@ -1,5 +1,7 @@
 # Unifi Pay Direct
 
+🌐 **Language**: English | [한국어](README.ko.md) | [日本語](README.ja.md) | [ไทย](README.th.md) | [繁體中文](README.zh-Hant.md)
+
 Accept **stablecoin payments** (USDT, JPYC) with **zero pre-screening**, using a single HMAC-signed REST API - no SDK required.
 
 Unifi Pay Direct is a smart-contract-based payment product from Unifi Pay. Unlike traditional payment gateways, merchants can self-register through the Unifi Pay Console and start accepting payments immediately, without a manual business review process. Payments are never held by Unifi Pay - funds move directly from the buyer's wallet to the seller's registered settlement wallet through a smart contract.
